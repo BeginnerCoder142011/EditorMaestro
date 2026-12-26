@@ -1,5 +1,8 @@
 #include "MaestroPopup.hpp"
 #include "SafeGuard.hpp"
+#if GEODE_COMP_GD_VERSION >= 22090
+#include <Geode/utils/async.hpp>
+#endif
 
 using namespace geode::prelude;
 
@@ -14,12 +17,10 @@ namespace maestro {
 
         auto winSize = m_mainLayer->getContentSize();
 
-        // Chess.com-style Level Review & Pre-Crash Diagnostics Panel
         m_reportArea = MDTextArea::create("Scanning level...", { 400.f, 125.f });
         m_reportArea->setPosition({ winSize.width / 2.f, winSize.height - 102.f });
         m_mainLayer->addChild(m_reportArea);
 
-        // Song ID & BPM Inputs for Beat-Synced Generation + NONG/MP3 support
         m_songIdInput = TextInput::create(115.f, "Song ID");
         m_songIdInput->setFilter("0123456789");
         m_songIdInput->setPosition({ 82.f, 95.f });
@@ -45,7 +46,6 @@ namespace maestro {
         mp3Btn->setPosition({ 378.f, 95.f });
         menu->addChild(mp3Btn);
 
-        // Action Row: Fix Gameplay, Sync Build, Decorate, Style Switcher
         auto* fixSpr = ButtonSprite::create("Fix All Issues", "goldFont.fnt", "GJ_button_01.png", 0.72f);
         auto* fixBtn = CCMenuItemSpriteExtra::create(fixSpr, this, menu_selector(MaestroPopup::onAutoFix));
         fixBtn->setPosition({ 75.f, 42.f });
@@ -161,17 +161,39 @@ namespace maestro {
         file::FilePickOptions options;
         options.filters.push_back({ "Audio Files (MP3/OGG/WAV)", { "*.mp3", "*.ogg", "*.wav" } });
 
-        file::pick(file::PickMode::OpenFile, options).listen([editor = m_editor, songID](Result<std::filesystem::path>* result) {
-            if (result && result->isOk()) {
-                auto pathStr = result->unwrap().string();
-                if (SongSyncEngine::setCustomSongForLevel(editor, songID, pathStr)) {
-                    Notification::create(
-                        fmt::format("Loaded NONG audio into Song ID {}!", songID),
-                        NotificationIcon::Success
-                    )->show();
+#if GEODE_COMP_GD_VERSION >= 22090
+        async::spawn(
+            file::pick(file::PickMode::OpenFile, options),
+            [editor = m_editor, songID](Result<std::optional<std::filesystem::path>> result) {
+                if (result.isOk()) {
+                    if (auto optPath = result.unwrap(); optPath.has_value()) {
+                        auto pathStr = optPath->string();
+                        if (SongSyncEngine::setCustomSongForLevel(editor, songID, pathStr)) {
+                            Notification::create(
+                                fmt::format("Loaded NONG audio into Song ID {}!", songID),
+                                NotificationIcon::Success
+                            )->show();
+                        }
+                    }
+                }
+            }
+        );
+#else
+        m_pickListener.bind([editor = m_editor, songID](Task<Result<std::optional<std::filesystem::path>>>::Event* event) {
+            if (auto* result = event->getValue(); result && result->isOk()) {
+                if (auto optPath = result->unwrap(); optPath.has_value()) {
+                    auto pathStr = optPath->string();
+                    if (SongSyncEngine::setCustomSongForLevel(editor, songID, pathStr)) {
+                        Notification::create(
+                            fmt::format("Loaded NONG audio into Song ID {}!", songID),
+                            NotificationIcon::Success
+                        )->show();
+                    }
                 }
             }
         });
+        m_pickListener.setFilter(file::pick(file::PickMode::OpenFile, options));
+#endif
     }
 
     MaestroPopup* MaestroPopup::create(LevelEditorLayer* editor, EditorUI* ui) {
