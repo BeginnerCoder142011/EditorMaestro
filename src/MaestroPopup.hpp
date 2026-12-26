@@ -8,7 +8,11 @@
 
 namespace maestro {
 
+#if GEODE_COMP_GD_VERSION >= 22090
     class MaestroPopup : public geode::Popup {
+#else
+    class MaestroPopup : public geode::Popup<> {
+#endif
     protected:
         LevelEditorLayer* m_editor = nullptr;
         EditorUI* m_ui = nullptr;
@@ -19,9 +23,11 @@ namespace maestro {
 
 #if GEODE_COMP_GD_VERSION < 22090
         geode::EventListener<geode::Task<geode::Result<std::optional<std::filesystem::path>>>> m_pickListener;
-#endif
-
+        bool setup() override;
+#else
         bool init(LevelEditorLayer* editor, EditorUI* ui);
+#endif
+        void buildContents();
         void refreshReport();
 
         void onAutoFix(cocos2d::CCObject*);
