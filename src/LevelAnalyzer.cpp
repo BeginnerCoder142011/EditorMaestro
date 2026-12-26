@@ -2,14 +2,27 @@
 #include "SafeGuard.hpp"
 #include <algorithm>
 #include <cmath>
+#include <type_traits>
 
 using namespace geode::prelude;
 
 namespace maestro {
 
     namespace {
+        int getObjectGroupAt(GameObject* obj, int index) {
+            if (!obj || !obj->m_groups || index < 0 || index >= obj->m_groupCount) {
+                return 0;
+            }
+            using Pointee = std::remove_pointer_t<decltype(obj->m_groups)>;
+            if constexpr (std::is_integral_v<Pointee>) {
+                return obj->m_groups[index];
+            } else {
+                if (index >= static_cast<int>(obj->m_groups->size())) return 0;
+                return (*obj->m_groups)[index];
+            }
+        }
+
         bool isHazardObject(int id) {
-            // Core spikes, sawblades, and deadly floor/ceiling hazards
             static const std::unordered_set<int> kHazards = {
                 8, 9, 39, 103, 135, 177, 178, 179, 180, 181, 182, 218, 421, 422, 1705, 1706, 1707
             };
@@ -52,12 +65,12 @@ namespace maestro {
 
     ccColor3B LevelAnalyzer::gradeColor(MoveGrade grade) {
         switch (grade) {
-            case MoveGrade::Brilliant:  return { 38, 194, 163 };  // Chess.com Teal
-            case MoveGrade::Great:      return { 92, 156, 230 };  // Chess.com Blue
-            case MoveGrade::Good:       return { 150, 188, 75 };  // Chess.com Green
-            case MoveGrade::Inaccuracy: return { 240, 193, 92 };  // Chess.com Yellow
-            case MoveGrade::Mistake:    return { 230, 145, 44 };  // Chess.com Orange
-            case MoveGrade::Blunder:    return { 202, 52, 49 };   // Chess.com Red
+            case MoveGrade::Brilliant:  return { 38, 194, 163 };
+            case MoveGrade::Great:      return { 92, 156, 230 };
+            case MoveGrade::Good:       return { 150, 188, 75 };
+            case MoveGrade::Inaccuracy: return { 240, 193, 92 };
+            case MoveGrade::Mistake:    return { 230, 145, 44 };
+            case MoveGrade::Blunder:    return { 202, 52, 49 };
         }
         return { 255, 255, 255 };
     }
@@ -75,11 +88,10 @@ namespace maestro {
             for (auto* obj : CCArrayExt<GameObject*>(editor->m_objects)) {
                 if (!obj) continue;
                 objects.push_back(obj);
-                if (obj->m_groups) {
-                    for (int i = 0; i < obj->m_groupCount; ++i) {
-                        if (obj->m_groups[i] > 0) {
-                            usedGroups.insert(obj->m_groups[i]);
-                        }
+                for (int i = 0; i < obj->m_groupCount; ++i) {
+                    int grp = getObjectGroupAt(obj, i);
+                    if (grp > 0) {
+                        usedGroups.insert(grp);
                     }
                 }
             }
@@ -88,7 +100,6 @@ namespace maestro {
                 return a->getPositionX() < b->getPositionX();
             });
 
-            // 1. Pre-crash & Trigger Integrity Checks
             for (auto* obj : objects) {
                 int id = obj->m_objectID;
                 float x = obj->getPositionX();
@@ -107,10 +118,9 @@ namespace maestro {
                 if (isTriggerObject(id)) {
                     if (auto* eff = typeinfo_cast<EffectGameObject*>(obj)) {
                         int targetGroup = eff->m_targetGroupID;
-                        // Spawn trigger pointing to itself at 0 delay causes infinite recursion freeze
-                        if (id == 1268 && targetGroup > 0 && eff->m_spawnDelay <= 0.001f && eff->m_groups) {
+                        if (id == 1268 && targetGroup > 0 && eff->m_spawnDelay <= 0.001f) {
                             for (int i = 0; i < eff->m_groupCount; ++i) {
-                                if (eff->m_groups[i] == targetGroup) {
+                                if (getObjectGroupAt(eff, i) == targetGroup) {
                                     report.blunderCount++;
                                     report.items.push_back({
                                         MoveGrade::Blunder, x, y, id,
@@ -133,7 +143,6 @@ namespace maestro {
                 }
             }
 
-            // 2. Pairwise Sightline, Portal Transition & Rhythm Grading
             for (size_t i = 0; i < objects.size(); ++i) {
                 auto* curr = objects[i];
                 float cx = curr->getPositionX();
@@ -146,7 +155,6 @@ namespace maestro {
                     float dy = std::abs(next->getPositionY() - cy);
                     int nid = next->m_objectID;
 
-                    // Portal immediately followed by spike without sightline buffer
                     if (isPortalObject(cid) && isHazardObject(nid) && dx < 95.f && dy < 45.f) {
                         report.mistakeCount++;
                         report.items.push_back({
@@ -156,7 +164,6 @@ namespace maestro {
                             true
                         });
                     }
-                    // Overlapping duplicate hazards
                     else if (isHazardObject(cid) && isHazardObject(nid) && dx < 4.f && dy < 4.f) {
                         report.blunderCount++;
                         report.items.push_back({
@@ -166,7 +173,6 @@ namespace maestro {
                             true
                         });
                     }
-                    // Well-spaced orb into hazard or synced transition
                     else if (isOrbOrPad(cid) && (isOrbOrPad(nid) || isPortalObject(nid)) && dx >= 120.f && dx <= 270.f) {
                         report.brilliantCount++;
                         report.items.push_back({
@@ -222,18 +228,16 @@ namespace maestro {
                 auto* curr = objects[i];
                 int cid = curr->m_objectID;
 
-                // Fix out-of-bounds Y
                 if (curr->getPositionY() < -90.f) {
                     curr->setPosition({ curr->getPositionX(), 15.f });
                     fixedCount++;
                 }
 
-                // Fix infinite 0-delay self-spawn loops
                 if (cid == 1268) {
                     if (auto* eff = typeinfo_cast<EffectGameObject*>(curr)) {
-                        if (eff->m_spawnDelay <= 0.001f && eff->m_groups) {
+                        if (eff->m_spawnDelay <= 0.001f) {
                             for (int g = 0; g < eff->m_groupCount; ++g) {
-                                if (eff->m_groups[g] == eff->m_targetGroupID) {
+                                if (getObjectGroupAt(eff, g) == eff->m_targetGroupID) {
                                     eff->m_spawnDelay = 0.25f;
                                     fixedCount++;
                                     break;
@@ -248,12 +252,10 @@ namespace maestro {
                     float dx = next->getPositionX() - curr->getPositionX();
                     float dy = std::abs(next->getPositionY() - curr->getPositionY());
 
-                    // Push blind post-portal hazards forward for fair human sightline
                     if (isPortalObject(cid) && isHazardObject(next->m_objectID) && dx < 95.f && dy < 45.f) {
                         next->setPosition({ curr->getPositionX() + 120.f, next->getPositionY() });
                         fixedCount++;
                     }
-                    // Queue duplicate stacked hazards for clean removal
                     else if (isHazardObject(cid) && isHazardObject(next->m_objectID) && dx < 4.f && dy < 4.f) {
                         toDelete.push_back(next);
                         fixedCount++;
