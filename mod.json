@@ -17,10 +17,6 @@
         "enhancement",
         "music"
     ],
-    "dependencies": {
-        "geode.node-ids": ">=v1.18.0"
-    },
-    "incompatibilities": {},
     "settings": {
         "show-tutorial": {
             "name": "Replay One-Time Animated Tutorial",
