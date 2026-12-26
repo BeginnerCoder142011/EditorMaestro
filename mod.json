@@ -1,0 +1,52 @@
+{
+    "geode": "6.1.0",
+    "gd": {
+        "win": "2.2091",
+        "android": "2.2091",
+        "mac": "2.2091",
+        "ios": "2.2091"
+    },
+    "id": "maestro.editor",
+    "name": "Editor Maestro",
+    "version": "v1.0.0",
+    "developer": "CreatorStudio",
+    "description": "100% deterministic, humanlike Geometry Dash editor assistant with Chess.com-style gameplay grading, pre-crash trigger diagnostics, FMOD MP3/NONG beat-sync generation, animated onboarding, and full controller/Bluetooth support.",
+    "tags": [
+        "editor",
+        "utility",
+        "enhancement",
+        "music"
+    ],
+    "dependencies": {
+        "geode.node-ids": ">=v1.18.0"
+    },
+    "incompatibilities": {},
+    "settings": {
+        "show-tutorial": {
+            "name": "Replay One-Time Animated Tutorial",
+            "description": "Reset the one-time animated walkthrough next time you open the Level Editor.",
+            "type": "bool",
+            "default": false
+        },
+        "humanize-jitter": {
+            "name": "Humanlike Placement Rhythm",
+            "description": "Uses natural human creator spacing and sightline buffers instead of rigid grid-only symmetry.",
+            "type": "bool",
+            "default": true
+        },
+        "controller-cursor-speed": {
+            "name": "Controller / Bluetooth Cursor Speed",
+            "description": "Grid units per tick when navigating the editor with a Bluetooth or wired gamepad.",
+            "type": "float",
+            "default": 1.0,
+            "min": 0.25,
+            "max": 4.0
+        },
+        "auto-precheck-errors": {
+            "name": "Pre-Playtest Crash & Trigger Guard",
+            "description": "Automatically scan for broken Group IDs, infinite spawn loops, and impossible hitboxes before playtesting.",
+            "type": "bool",
+            "default": true
+        }
+    }
+}
