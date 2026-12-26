@@ -4,9 +4,20 @@ using namespace geode::prelude;
 
 namespace maestro {
 
+#if GEODE_COMP_GD_VERSION >= 22090
     bool TutorialOverlay::init() {
         if (!Popup::init(380.f, 240.f)) return false;
+        this->buildContents();
+        return true;
+    }
+#else
+    bool TutorialOverlay::setup() {
+        this->buildContents();
+        return true;
+    }
+#endif
 
+    void TutorialOverlay::buildContents() {
         this->setTitle("Welcome to Editor Maestro");
 
         m_steps = {
@@ -63,7 +74,6 @@ namespace maestro {
         btnMenu->addChild(skipBtn);
 
         renderCurrentStep(true);
-        return true;
     }
 
     void TutorialOverlay::renderCurrentStep(bool animate) {
@@ -107,7 +117,11 @@ namespace maestro {
 
     TutorialOverlay* TutorialOverlay::create() {
         auto* ret = new TutorialOverlay();
+#if GEODE_COMP_GD_VERSION >= 22090
         if (ret && ret->init()) {
+#else
+        if (ret && ret->initAnchored(380.f, 240.f)) {
+#endif
             ret->autorelease();
             return ret;
         }
