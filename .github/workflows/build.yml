@@ -1,0 +1,69 @@
+name: Build Editor Maestro (.geode)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+  pull_request:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        gd_target:
+          - gd_version: "2.2091"
+            geode_sdk: "v6.1.0"
+            geode_json: "6.1.0"
+          - gd_version: "2.2081"
+            geode_sdk: "v5.11.2"
+            geode_json: "5.11.2"
+        platform:
+          - name: Windows
+            os: windows-latest
+            target: Win64
+          - name: Android64
+            os: ubuntu-latest
+            target: Android64
+          - name: Android32
+            os: ubuntu-latest
+            target: Android32
+          - name: macOS
+            os: macos-latest
+            target: MacOS
+          - name: iOS
+            os: macos-latest
+            target: iOS
+
+    name: GD ${{ matrix.gd_target.gd_version }} - ${{ matrix.platform.name }}
+    runs-on: ${{ matrix.platform.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure mod.json for GD ${{ matrix.gd_target.gd_version }}
+        shell: python
+        run: |
+          import json
+          with open("mod.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          data["geode"] = "${{ matrix.gd_target.geode_json }}"
+          for k in ["win", "android", "mac", "ios"]:
+              data["gd"][k] = "${{ matrix.gd_target.gd_version }}"
+          with open("mod.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=4)
+
+      - name: Build .geode package
+        id: build
+        uses: geode-sdk/build-geode-mod@main
+        with:
+          sdk: ${{ matrix.gd_target.geode_sdk }}
+          target: ${{ matrix.platform.target }}
+          combine: false
+
+      - name: Upload .geode artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: EditorMaestro-GD${{ matrix.gd_target.gd_version }}-${{ matrix.platform.name }}
+          path: ${{ steps.build.outputs.build-output }}
