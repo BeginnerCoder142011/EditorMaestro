@@ -8,11 +8,22 @@ using namespace geode::prelude;
 
 namespace maestro {
 
+#if GEODE_COMP_GD_VERSION >= 22090
     bool MaestroPopup::init(LevelEditorLayer* editor, EditorUI* ui) {
         if (!Popup::init(440.f, 290.f)) return false;
-
         m_editor = editor;
         m_ui = ui;
+        this->buildContents();
+        return true;
+    }
+#else
+    bool MaestroPopup::setup() {
+        this->buildContents();
+        return true;
+    }
+#endif
+
+    void MaestroPopup::buildContents() {
         this->setTitle("Editor Maestro  -  Humanlike Creator Assistant");
 
         auto winSize = m_mainLayer->getContentSize();
@@ -67,7 +78,6 @@ namespace maestro {
         menu->addChild(styleBtn);
 
         refreshReport();
-        return true;
     }
 
     void MaestroPopup::refreshReport() {
@@ -164,10 +174,10 @@ namespace maestro {
 #if GEODE_COMP_GD_VERSION >= 22090
         async::spawn(
             file::pick(file::PickMode::OpenFile, options),
-            [editor = m_editor, songID](Result<std::optional<std::filesystem::path>> result) {
+            [editor = m_editor, songID](auto result) {
                 if (result.isOk()) {
                     if (auto optPath = result.unwrap(); optPath.has_value()) {
-                        auto pathStr = optPath->string();
+                        auto pathStr = geode::utils::string::pathToString(*optPath);
                         if (SongSyncEngine::setCustomSongForLevel(editor, songID, pathStr)) {
                             Notification::create(
                                 fmt::format("Loaded NONG audio into Song ID {}!", songID),
@@ -198,7 +208,13 @@ namespace maestro {
 
     MaestroPopup* MaestroPopup::create(LevelEditorLayer* editor, EditorUI* ui) {
         auto* ret = new MaestroPopup();
+#if GEODE_COMP_GD_VERSION >= 22090
         if (ret && ret->init(editor, ui)) {
+#else
+        ret->m_editor = editor;
+        ret->m_ui = ui;
+        if (ret && ret->initAnchored(440.f, 290.f)) {
+#endif
             ret->autorelease();
             return ret;
         }
