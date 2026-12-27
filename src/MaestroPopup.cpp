@@ -12,7 +12,7 @@ namespace maestro {
         m_ui = ui;
 
         auto winSize = CCDirector::sharedDirector()->getWinSize();
-        auto center = winSize / 2.f;
+        auto center = ccp(winSize.width / 2.f, winSize.height / 2.f);
 
         auto* bg = cocos2d::extension::CCScale9Sprite::create("GJ_square01.png");
         bg->setContentSize({ 450.f, 290.f });
@@ -205,7 +205,6 @@ namespace maestro {
         file::FilePickOptions options;
         options.filters.push_back({ "Audio Files (MP3/OGG/WAV)", { "*.mp3", "*.ogg", "*.wav" } });
 
-#if GEODE_COMP_GD_VERSION >= 22090
         geode::async::spawn(
             file::pick(file::PickMode::OpenFile, options),
             [editor = m_editor, songID](auto result) {
@@ -222,20 +221,6 @@ namespace maestro {
                 }
             }
         );
-#else
-        m_pickListener.bind([editor = m_editor, songID](Task<Result<std::filesystem::path>>::Event* event) {
-            if (auto* result = event->getValue(); result && result->isOk()) {
-                auto pathStr = result->unwrap().string();
-                if (SongSyncEngine::setCustomSongForLevel(editor, songID, pathStr)) {
-                    Notification::create(
-                        fmt::format("Loaded NONG audio into Song ID {}!", songID),
-                        NotificationIcon::Success
-                    )->show();
-                }
-            }
-        });
-        m_pickListener.setFilter(file::pick(file::PickMode::OpenFile, options));
-#endif
     }
 
     void MaestroPopup::onCloseBtn(CCObject*) {
