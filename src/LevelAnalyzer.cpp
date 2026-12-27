@@ -12,10 +12,10 @@ namespace maestro {
 
     namespace {
         int getObjectGroupAt(GameObject* obj, int index) {
-            if (!obj || !obj->m_groups || index < 0 || index >= obj->m_groupCount || index >= 10) {
+            if (!obj || !obj->m_groups || index < 0 || index >= static_cast<int>(obj->m_groupCount) || index >= 10) {
                 return 0;
             }
-            auto& groups = *obj->m_groups;
+            const auto& groups = *obj->m_groups;
             return static_cast<int>(groups[index]);
         }
 
@@ -55,11 +55,25 @@ namespace maestro {
         return "[+] Good";
     }
 
+    cocos2d::ccColor3B LevelAnalyzer::gradeColor(MoveGrade grade) {
+        switch (grade) {
+            case MoveGrade::Brilliant:  return { 27, 172, 166 };
+            case MoveGrade::Great:      return { 92, 155, 191 };
+            case MoveGrade::Good:       return { 150, 188, 75 };
+            case MoveGrade::Inaccuracy: return { 247, 198, 49 };
+            case MoveGrade::Mistake:    return { 230, 145, 44 };
+            case MoveGrade::Blunder:    return { 202, 52, 49 };
+        }
+        return { 150, 188, 75 };
+    }
+
     LevelReport LevelAnalyzer::analyze(LevelEditorLayer* editor) {
         LevelReport report;
         if (!isEditorSafe(editor)) return report;
 
         runSafely("LevelAnalyzer::analyze", [&]() {
+            if (!editor->m_objects) return;
+
             std::vector<GameObject*> objects;
             objects.reserve(editor->m_objects->count());
 
@@ -72,7 +86,8 @@ namespace maestro {
                 if (!obj) continue;
                 objects.push_back(obj);
 
-                for (int i = 0; i < obj->m_groupCount && i < 10; ++i) {
+                int groupCount = std::min(static_cast<int>(obj->m_groupCount), 10);
+                for (int i = 0; i < groupCount; ++i) {
                     int gid = getObjectGroupAt(obj, i);
                     if (gid > 0) usedTargetGroups.insert(gid);
                 }
@@ -84,12 +99,14 @@ namespace maestro {
                 std::string key = fmt::format("{}:{:.1f}:{:.1f}", id, pos.x, pos.y);
                 if (seenPositionAndId.contains(key)) {
                     report.blunderCount++;
-                    report.items.push_back({
+                    report.items.push_back(DiagnosticItem{
                         MoveGrade::Blunder,
+                        pos.x,
+                        pos.y,
+                        id,
                         "Duplicate Stacked Object",
                         fmt::format("Object ID {} is stacked directly on top of itself at ({:.0f}, {:.0f}), causing lag and flicker.", id, pos.x, pos.y),
-                        pos,
-                        obj
+                        true
                     });
                 } else {
                     seenPositionAndId[key] = obj;
@@ -107,7 +124,7 @@ namespace maestro {
                         if (id == 1268 && targetGroup > 0) {
                             if (auto* spawnObj = typeinfo_cast<SpawnTriggerGameObject*>(obj); spawnObj && spawnObj->m_spawnDelay <= 0.001f) {
                                 bool selfTriggers = false;
-                                for (int i = 0; i < obj->m_groupCount && i < 10; ++i) {
+                                for (int i = 0; i < groupCount; ++i) {
                                     if (getObjectGroupAt(obj, i) == targetGroup) {
                                         selfTriggers = true;
                                         break;
@@ -115,12 +132,14 @@ namespace maestro {
                                 }
                                 if (selfTriggers) {
                                     report.blunderCount++;
-                                    report.items.push_back({
+                                    report.items.push_back(DiagnosticItem{
                                         MoveGrade::Blunder,
+                                        pos.x,
+                                        pos.y,
+                                        id,
                                         "Infinite 0s Spawn Loop (Crash Risk)",
                                         fmt::format("Spawn trigger on Group {} triggers itself with 0.00s delay—will freeze/crash GD on playtest!", targetGroup),
-                                        pos,
-                                        obj
+                                        true
                                     });
                                 }
                             }
@@ -129,21 +148,25 @@ namespace maestro {
                         // Move Trigger (ID 901) with extreme duration or zero target
                         if (id == 901 && targetGroup == 0) {
                             report.mistakeCount++;
-                            report.items.push_back({
+                            report.items.push_back(DiagnosticItem{
                                 MoveGrade::Mistake,
+                                pos.x,
+                                pos.y,
+                                id,
                                 "Unassigned Move Trigger",
                                 "Move trigger has Target Group 0 and moves nothing.",
-                                pos,
-                                obj
+                                false
                             });
                         } else if (id == 901 && eff->m_duration > 30.0f) {
                             report.inaccuracyCount++;
-                            report.items.push_back({
+                            report.items.push_back(DiagnosticItem{
                                 MoveGrade::Inaccuracy,
+                                pos.x,
+                                pos.y,
+                                id,
                                 "Overly Long Move Duration",
                                 fmt::format("Move trigger duration is {:.1f}s; consider shorter transitions for tighter sync.", eff->m_duration),
-                                pos,
-                                obj
+                                false
                             });
                         }
                     }
@@ -161,12 +184,14 @@ namespace maestro {
                     if (dx > 0.0f && dx < 110.0f && dy < 75.0f) {
                         blindHazardFound = true;
                         report.mistakeCount++;
-                        report.items.push_back({
+                        report.items.push_back(DiagnosticItem{
                             MoveGrade::Mistake,
+                            hPos.x,
+                            hPos.y,
+                            haz->m_objectID,
                             "Unfair Blind Transition",
                             fmt::format("Hazard placed only {:.0f}px after a portal—give players at least 120px reaction sightline.", dx),
-                            hPos,
-                            haz
+                            false
                         });
                         break;
                     }
@@ -178,13 +203,16 @@ namespace maestro {
 
             // 4. Reward clean, well-spaced sections as Brilliant / Good
             if (!objects.empty() && report.blunderCount == 0 && report.mistakeCount == 0) {
+                auto firstPos = objects.front()->getPosition();
                 report.brilliantCount++;
-                report.items.insert(report.items.begin(), {
+                report.items.insert(report.items.begin(), DiagnosticItem{
                     MoveGrade::Brilliant,
+                    firstPos.x,
+                    firstPos.y,
+                    objects.front()->m_objectID,
                     "Clean Sightlines & Safe Triggers",
                     "Zero crash loops or blind portal transitions detected across your layout!",
-                    objects.front()->getPosition(),
-                    nullptr
+                    false
                 });
             } else if (!objects.empty()) {
                 report.goodCount += std::max(1, static_cast<int>(objects.size() / 25));
@@ -214,6 +242,8 @@ namespace maestro {
         int fixedCount = 0;
 
         runSafely("LevelAnalyzer::autoFixIssues", [&]() {
+            if (!editor->m_objects) return;
+
             std::unordered_set<std::string> seenPositionAndId;
             std::vector<GameObject*> toDelete;
 
@@ -236,7 +266,8 @@ namespace maestro {
                     if (auto* spawnObj = typeinfo_cast<SpawnTriggerGameObject*>(obj); spawnObj && spawnObj->m_spawnDelay <= 0.001f) {
                         int targetGroup = spawnObj->m_targetGroupID;
                         bool selfTriggers = false;
-                        for (int i = 0; i < obj->m_groupCount && i < 10; ++i) {
+                        int groupCount = std::min(static_cast<int>(obj->m_groupCount), 10);
+                        for (int i = 0; i < groupCount; ++i) {
                             if (getObjectGroupAt(obj, i) == targetGroup) {
                                 selfTriggers = true;
                                 break;
