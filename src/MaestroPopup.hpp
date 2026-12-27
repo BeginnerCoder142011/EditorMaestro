@@ -1,7 +1,6 @@
 #pragma once
 
 #include <Geode/Geode.hpp>
-#include <filesystem>
 #include "LevelAnalyzer.hpp"
 #include "SongSyncEngine.hpp"
 
@@ -15,10 +14,6 @@ namespace maestro {
         CCTextInputNode* m_bpmInput = nullptr;
         CCTextInputNode* m_songIdInput = nullptr;
         DecoStyle m_selectedStyle = DecoStyle::ModernClean;
-
-#if GEODE_COMP_GD_VERSION < 22090
-        geode::EventListener<geode::Task<geode::Result<std::filesystem::path>>> m_pickListener;
-#endif
 
         bool init(LevelEditorLayer* editor, EditorUI* ui);
         void keyBackClicked() override;
