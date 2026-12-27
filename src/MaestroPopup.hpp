@@ -1,35 +1,30 @@
 #pragma once
 
 #include <Geode/Geode.hpp>
-#include <optional>
 #include <filesystem>
 #include "LevelAnalyzer.hpp"
 #include "SongSyncEngine.hpp"
 
 namespace maestro {
 
-#if GEODE_COMP_GD_VERSION >= 22090
-    class MaestroPopup : public geode::Popup {
-#else
-    class MaestroPopup : public geode::Popup<> {
-#endif
+    class MaestroPopup : public FLAlertLayer {
     protected:
         LevelEditorLayer* m_editor = nullptr;
         EditorUI* m_ui = nullptr;
-        geode::MDTextArea* m_reportArea = nullptr;
-        geode::TextInput* m_bpmInput = nullptr;
-        geode::TextInput* m_songIdInput = nullptr;
+        cocos2d::CCLabelBMFont* m_reportLabel = nullptr;
+        CCTextInputNode* m_bpmInput = nullptr;
+        CCTextInputNode* m_songIdInput = nullptr;
         DecoStyle m_selectedStyle = DecoStyle::ModernClean;
 
 #if GEODE_COMP_GD_VERSION < 22090
-        geode::EventListener<geode::Task<geode::Result<std::optional<std::filesystem::path>>>> m_pickListener;
-        bool setup() override;
-#else
-        bool init(LevelEditorLayer* editor, EditorUI* ui);
+        geode::EventListener<geode::Task<geode::Result<std::filesystem::path>>> m_pickListener;
 #endif
-        void buildContents();
+
+        bool init(LevelEditorLayer* editor, EditorUI* ui);
+        void keyBackClicked() override;
         void refreshReport();
 
+        void onCloseBtn(cocos2d::CCObject*);
         void onAutoFix(cocos2d::CCObject*);
         void onGenerateSyncedLayout(cocos2d::CCObject*);
         void onDecorateLevel(cocos2d::CCObject*);
