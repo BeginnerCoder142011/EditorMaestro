@@ -1,8 +1,10 @@
 #include "LevelAnalyzer.hpp"
 #include "SafeGuard.hpp"
+#include <Geode/binding/SpawnTriggerGameObject.hpp>
+#include <unordered_map>
+#include <unordered_set>
 #include <algorithm>
 #include <cmath>
-#include <type_traits>
 
 using namespace geode::prelude;
 
@@ -10,44 +12,34 @@ namespace maestro {
 
     namespace {
         int getObjectGroupAt(GameObject* obj, int index) {
-            if (!obj || !obj->m_groups || index < 0 || index >= obj->m_groupCount) {
+            if (!obj || !obj->m_groups || index < 0 || index >= obj->m_groupCount || index >= 10) {
                 return 0;
             }
-            using Pointee = std::remove_pointer_t<decltype(obj->m_groups)>;
-            if constexpr (std::is_integral_v<Pointee>) {
-                return obj->m_groups[index];
-            } else {
-                if (index >= static_cast<int>(obj->m_groups->size())) return 0;
-                return (*obj->m_groups)[index];
-            }
+            auto& groups = *obj->m_groups;
+            return static_cast<int>(groups[index]);
         }
 
-        bool isHazardObject(int id) {
-            static const std::unordered_set<int> kHazards = {
-                8, 9, 39, 103, 135, 177, 178, 179, 180, 181, 182, 218, 421, 422, 1705, 1706, 1707
-            };
-            return kHazards.contains(id);
+        bool isSpikeOrHazard(int id) {
+            return (id == 8 || id == 9 || id == 39 || id == 103 || id == 135 ||
+                    id == 177 || id == 178 || id == 179 || id == 216 || id == 421);
         }
 
-        bool isPortalObject(int id) {
-            static const std::unordered_set<int> kPortals = {
-                10, 11, 12, 13, 45, 46, 47, 99, 101, 111, 200, 201, 202, 203, 286, 287, 660, 745, 1331, 1334, 1933
-            };
-            return kPortals.contains(id);
+        bool isSpeedPortal(int id) {
+            return (id == 200 || id == 201 || id == 202 || id == 203 || id == 1334);
         }
 
-        bool isOrbOrPad(int id) {
-            static const std::unordered_set<int> kInteractives = {
-                35, 36, 67, 84, 140, 141, 1022, 1330, 1332, 1333, 1704, 1751
-            };
-            return kInteractives.contains(id);
+        bool isGamemodePortal(int id) {
+            return (id == 12 || id == 13 || id == 47 || id == 111 ||
+                    id == 660 || id == 745 || id == 1331 || id == 1933);
         }
 
         bool isTriggerObject(int id) {
-            static const std::unordered_set<int> kTriggers = {
-                29, 30, 104, 105, 744, 899, 900, 901, 915, 1006, 1007, 1049, 1268, 1346, 1347, 1520, 1585, 1595, 1616, 1811, 1814, 1815, 1817, 1912, 1913, 1914, 1916, 1917, 2015, 2016, 2062, 2903, 2905, 2907, 2909, 2910, 2911, 2912, 2913, 2914, 2915, 2916, 2917, 2919, 2920, 2921, 2922, 2923, 2924, 2999, 3006, 3007, 3008, 3016, 3022, 3027, 3029, 3030, 3031, 3602, 3603, 3604, 3605, 3606, 3607, 3608, 3609, 3612, 3613, 3614, 3615, 3617, 3618, 3619, 3620, 3640, 3641, 3642, 3643, 3655
-            };
-            return kTriggers.contains(id);
+            return (id == 29 || id == 30 || id == 105 || id == 744 ||
+                    id == 899 || id == 901 || id == 915 || id == 1006 ||
+                    id == 1007 || id == 1049 || id == 1268 || id == 1346 ||
+                    id == 1347 || id == 1520 || id == 1585 || id == 1595 ||
+                    id == 1611 || id == 1616 || id == 1814 || id == 1817 ||
+                    id == 1912 || id == 1914 || id == 2067 || id == 2905);
         }
     }
 
@@ -63,146 +55,154 @@ namespace maestro {
         return "[+] Good";
     }
 
-    ccColor3B LevelAnalyzer::gradeColor(MoveGrade grade) {
-        switch (grade) {
-            case MoveGrade::Brilliant:  return { 38, 194, 163 };
-            case MoveGrade::Great:      return { 92, 156, 230 };
-            case MoveGrade::Good:       return { 150, 188, 75 };
-            case MoveGrade::Inaccuracy: return { 240, 193, 92 };
-            case MoveGrade::Mistake:    return { 230, 145, 44 };
-            case MoveGrade::Blunder:    return { 202, 52, 49 };
-        }
-        return { 255, 255, 255 };
-    }
-
     LevelReport LevelAnalyzer::analyze(LevelEditorLayer* editor) {
         LevelReport report;
-        if (!isEditorSafe(editor)) {
-            return report;
-        }
+        if (!isEditorSafe(editor)) return report;
 
         runSafely("LevelAnalyzer::analyze", [&]() {
             std::vector<GameObject*> objects;
-            std::unordered_set<int> usedGroups;
+            objects.reserve(editor->m_objects->count());
+
+            std::unordered_set<int> usedTargetGroups;
+            std::unordered_map<std::string, GameObject*> seenPositionAndId;
+            std::vector<GameObject*> hazards;
+            std::vector<GameObject*> portals;
 
             for (auto* obj : CCArrayExt<GameObject*>(editor->m_objects)) {
                 if (!obj) continue;
                 objects.push_back(obj);
-                for (int i = 0; i < obj->m_groupCount; ++i) {
-                    int grp = getObjectGroupAt(obj, i);
-                    if (grp > 0) {
-                        usedGroups.insert(grp);
-                    }
+
+                for (int i = 0; i < obj->m_groupCount && i < 10; ++i) {
+                    int gid = getObjectGroupAt(obj, i);
+                    if (gid > 0) usedTargetGroups.insert(gid);
                 }
-            }
 
-            std::sort(objects.begin(), objects.end(), [](GameObject* a, GameObject* b) {
-                return a->getPositionX() < b->getPositionX();
-            });
-
-            for (auto* obj : objects) {
                 int id = obj->m_objectID;
-                float x = obj->getPositionX();
-                float y = obj->getPositionY();
+                auto pos = obj->getPosition();
 
-                if (y < -120.f || y > 2400.f) {
+                // 1. Overlapping identical objects -> Blunder (lag & z-fighting)
+                std::string key = fmt::format("{}:{:.1f}:{:.1f}", id, pos.x, pos.y);
+                if (seenPositionAndId.contains(key)) {
                     report.blunderCount++;
                     report.items.push_back({
-                        MoveGrade::Blunder, x, y, id,
-                        "Out-of-Bounds Object",
-                        "Object sits outside safe camera/physics bounds and can cause visual or hitbox glitches.",
-                        true
+                        MoveGrade::Blunder,
+                        "Duplicate Stacked Object",
+                        fmt::format("Object ID {} is stacked directly on top of itself at ({:.0f}, {:.0f}), causing lag and flicker.", id, pos.x, pos.y),
+                        pos,
+                        obj
                     });
+                } else {
+                    seenPositionAndId[key] = obj;
                 }
 
+                if (isSpikeOrHazard(id)) hazards.push_back(obj);
+                if (isSpeedPortal(id) || isGamemodePortal(id)) portals.push_back(obj);
+
+                // 2. Trigger & Spawn Loop Validation
                 if (isTriggerObject(id)) {
                     if (auto* eff = typeinfo_cast<EffectGameObject*>(obj)) {
                         int targetGroup = eff->m_targetGroupID;
-                        if (id == 1268 && targetGroup > 0 && eff->m_spawnDelay <= 0.001f) {
-                            for (int i = 0; i < eff->m_groupCount; ++i) {
-                                if (getObjectGroupAt(eff, i) == targetGroup) {
+
+                        // Spawn Trigger (ID 1268) infinite zero-delay loop -> Crash Blunder
+                        if (id == 1268 && targetGroup > 0) {
+                            if (auto* spawnObj = typeinfo_cast<SpawnTriggerGameObject*>(obj); spawnObj && spawnObj->m_spawnDelay <= 0.001f) {
+                                bool selfTriggers = false;
+                                for (int i = 0; i < obj->m_groupCount && i < 10; ++i) {
+                                    if (getObjectGroupAt(obj, i) == targetGroup) {
+                                        selfTriggers = true;
+                                        break;
+                                    }
+                                }
+                                if (selfTriggers) {
                                     report.blunderCount++;
                                     report.items.push_back({
-                                        MoveGrade::Blunder, x, y, id,
-                                        "Infinite Spawn Trigger Loop",
-                                        "Spawn trigger targets its own Group ID with 0s delay—would freeze GD on activation!",
-                                        true
+                                        MoveGrade::Blunder,
+                                        "Infinite 0s Spawn Loop (Crash Risk)",
+                                        fmt::format("Spawn trigger on Group {} triggers itself with 0.00s delay—will freeze/crash GD on playtest!", targetGroup),
+                                        pos,
+                                        obj
                                     });
                                 }
                             }
-                        } else if (targetGroup > 0 && !usedGroups.contains(targetGroup)) {
+                        }
+
+                        // Move Trigger (ID 901) with extreme duration or zero target
+                        if (id == 901 && targetGroup == 0) {
+                            report.mistakeCount++;
+                            report.items.push_back({
+                                MoveGrade::Mistake,
+                                "Unassigned Move Trigger",
+                                "Move trigger has Target Group 0 and moves nothing.",
+                                pos,
+                                obj
+                            });
+                        } else if (id == 901 && eff->m_duration > 30.0f) {
                             report.inaccuracyCount++;
                             report.items.push_back({
-                                MoveGrade::Inaccuracy, x, y, id,
-                                "Orphaned Trigger Target",
-                                fmt::format("Trigger targets Group {}, which currently has 0 assigned objects.", targetGroup),
-                                false
+                                MoveGrade::Inaccuracy,
+                                "Overly Long Move Duration",
+                                fmt::format("Move trigger duration is {:.1f}s; consider shorter transitions for tighter sync.", eff->m_duration),
+                                pos,
+                                obj
                             });
                         }
                     }
                 }
             }
 
-            for (size_t i = 0; i < objects.size(); ++i) {
-                auto* curr = objects[i];
-                float cx = curr->getPositionX();
-                float cy = curr->getPositionY();
-                int cid = curr->m_objectID;
-
-                if (i + 1 < objects.size()) {
-                    auto* next = objects[i + 1];
-                    float dx = next->getPositionX() - cx;
-                    float dy = std::abs(next->getPositionY() - cy);
-                    int nid = next->m_objectID;
-
-                    if (isPortalObject(cid) && isHazardObject(nid) && dx < 95.f && dy < 45.f) {
+            // 3. Blind Transition Check (Portal immediately followed by hazard within 110 units)
+            for (auto* portal : portals) {
+                auto pPos = portal->getPosition();
+                bool blindHazardFound = false;
+                for (auto* haz : hazards) {
+                    auto hPos = haz->getPosition();
+                    float dx = hPos.x - pPos.x;
+                    float dy = std::abs(hPos.y - pPos.y);
+                    if (dx > 0.0f && dx < 110.0f && dy < 75.0f) {
+                        blindHazardFound = true;
                         report.mistakeCount++;
                         report.items.push_back({
-                            MoveGrade::Mistake, next->getPositionX(), next->getPositionY(), nid,
-                            "Blind Portal-to-Hazard",
-                            "Hazard is placed under 3 grid spaces after a mode/gravity portal—unfair reaction time.",
-                            true
+                            MoveGrade::Mistake,
+                            "Unfair Blind Transition",
+                            fmt::format("Hazard placed only {:.0f}px after a portal—give players at least 120px reaction sightline.", dx),
+                            hPos,
+                            haz
                         });
+                        break;
                     }
-                    else if (isHazardObject(cid) && isHazardObject(nid) && dx < 4.f && dy < 4.f) {
-                        report.blunderCount++;
-                        report.items.push_back({
-                            MoveGrade::Blunder, next->getPositionX(), next->getPositionY(), nid,
-                            "Stacked Duplicate Hazard",
-                            "Overlapping identical hazards inflate object count and distort hitbox edges.",
-                            true
-                        });
-                    }
-                    else if (isOrbOrPad(cid) && (isOrbOrPad(nid) || isPortalObject(nid)) && dx >= 120.f && dx <= 270.f) {
-                        report.brilliantCount++;
-                        report.items.push_back({
-                            MoveGrade::Brilliant, cx, cy, cid,
-                            "Rhythmic Sync Chain",
-                            "Clean 4-to-9 block sightline cadence that feels natural and readable for human players.",
-                            false
-                        });
-                    }
-                    else if (isHazardObject(cid) && dx >= 135.f && dx <= 300.f) {
-                        report.greatCount++;
-                    }
-                    else {
-                        report.goodCount++;
-                    }
+                }
+                if (!blindHazardFound) {
+                    report.greatCount++;
                 }
             }
 
-            int totalEvaluated = report.brilliantCount + report.greatCount + report.goodCount +
-                                 report.inaccuracyCount + report.mistakeCount + report.blunderCount;
-            if (totalEvaluated > 0) {
-                float weighted = (
-                    report.brilliantCount * 100.0f +
-                    report.greatCount * 95.0f +
-                    report.goodCount * 85.0f +
-                    report.inaccuracyCount * 55.0f +
-                    report.mistakeCount * 25.0f +
-                    report.blunderCount * 0.0f
-                ) / static_cast<float>(totalEvaluated);
-                report.accuracyScore = std::clamp(weighted, 0.0f, 100.0f);
+            // 4. Reward clean, well-spaced sections as Brilliant / Good
+            if (!objects.empty() && report.blunderCount == 0 && report.mistakeCount == 0) {
+                report.brilliantCount++;
+                report.items.insert(report.items.begin(), {
+                    MoveGrade::Brilliant,
+                    "Clean Sightlines & Safe Triggers",
+                    "Zero crash loops or blind portal transitions detected across your layout!",
+                    objects.front()->getPosition(),
+                    nullptr
+                });
+            } else if (!objects.empty()) {
+                report.goodCount += std::max(1, static_cast<int>(objects.size() / 25));
+            }
+
+            // Compute Chess.com-style 0% - 100% Accuracy Score
+            float totalEvents = static_cast<float>(
+                report.brilliantCount + report.greatCount + report.goodCount +
+                report.inaccuracyCount + report.mistakeCount + report.blunderCount
+            );
+            if (totalEvents > 0.0f) {
+                float weighted = (report.brilliantCount * 1.0f) +
+                                 (report.greatCount * 0.96f) +
+                                 (report.goodCount * 0.88f) +
+                                 (report.inaccuracyCount * 0.55f) +
+                                 (report.mistakeCount * 0.25f) +
+                                 (report.blunderCount * 0.0f);
+                report.accuracyScore = std::clamp((weighted / totalEvents) * 100.0f, 0.0f, 100.0f);
             }
         });
 
@@ -214,59 +214,47 @@ namespace maestro {
         int fixedCount = 0;
 
         runSafely("LevelAnalyzer::autoFixIssues", [&]() {
-            std::vector<GameObject*> objects;
-            for (auto* obj : CCArrayExt<GameObject*>(editor->m_objects)) {
-                if (obj) objects.push_back(obj);
-            }
-            std::sort(objects.begin(), objects.end(), [](GameObject* a, GameObject* b) {
-                return a->getPositionX() < b->getPositionX();
-            });
-
+            std::unordered_set<std::string> seenPositionAndId;
             std::vector<GameObject*> toDelete;
 
-            for (size_t i = 0; i < objects.size(); ++i) {
-                auto* curr = objects[i];
-                int cid = curr->m_objectID;
+            for (auto* obj : CCArrayExt<GameObject*>(editor->m_objects)) {
+                if (!obj) continue;
+                int id = obj->m_objectID;
+                auto pos = obj->getPosition();
 
-                if (curr->getPositionY() < -90.f) {
-                    curr->setPosition({ curr->getPositionX(), 15.f });
+                // Fix 1: Remove duplicate overlapping objects
+                std::string key = fmt::format("{}:{:.1f}:{:.1f}", id, pos.x, pos.y);
+                if (seenPositionAndId.contains(key)) {
+                    toDelete.push_back(obj);
                     fixedCount++;
+                    continue;
                 }
+                seenPositionAndId.insert(key);
 
-                if (cid == 1268) {
-                    if (auto* eff = typeinfo_cast<EffectGameObject*>(curr)) {
-                        if (eff->m_spawnDelay <= 0.001f) {
-                            for (int g = 0; g < eff->m_groupCount; ++g) {
-                                if (getObjectGroupAt(eff, g) == eff->m_targetGroupID) {
-                                    eff->m_spawnDelay = 0.25f;
-                                    fixedCount++;
-                                    break;
-                                }
+                // Fix 2: Patch infinite 0s spawn trigger crash loops to safe 0.25s delay
+                if (id == 1268) {
+                    if (auto* spawnObj = typeinfo_cast<SpawnTriggerGameObject*>(obj); spawnObj && spawnObj->m_spawnDelay <= 0.001f) {
+                        int targetGroup = spawnObj->m_targetGroupID;
+                        bool selfTriggers = false;
+                        for (int i = 0; i < obj->m_groupCount && i < 10; ++i) {
+                            if (getObjectGroupAt(obj, i) == targetGroup) {
+                                selfTriggers = true;
+                                break;
                             }
+                        }
+                        if (selfTriggers) {
+                            spawnObj->m_spawnDelay = 0.25f;
+                            fixedCount++;
                         }
                     }
                 }
+            }
 
-                if (i + 1 < objects.size()) {
-                    auto* next = objects[i + 1];
-                    float dx = next->getPositionX() - curr->getPositionX();
-                    float dy = std::abs(next->getPositionY() - curr->getPositionY());
-
-                    if (isPortalObject(cid) && isHazardObject(next->m_objectID) && dx < 95.f && dy < 45.f) {
-                        next->setPosition({ curr->getPositionX() + 120.f, next->getPositionY() });
-                        fixedCount++;
-                    }
-                    else if (isHazardObject(cid) && isHazardObject(next->m_objectID) && dx < 4.f && dy < 4.f) {
-                        toDelete.push_back(next);
-                        fixedCount++;
-                    }
-                }
+            for (auto* dup : toDelete) {
+                editor->removeObject(dup, false);
             }
 
             if (ui) {
-                for (auto* dup : toDelete) {
-                    ui->deleteObject(dup, false);
-                }
                 ui->updateButtons();
             }
         });
