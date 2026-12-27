@@ -1,5 +1,6 @@
 #include "MaestroPopup.hpp"
 #include "SafeGuard.hpp"
+#include <filesystem>
 
 using namespace geode::prelude;
 
@@ -205,11 +206,31 @@ namespace maestro {
         file::FilePickOptions options;
         options.filters.push_back({ "Audio Files (MP3/OGG/WAV)", { "*.mp3", "*.ogg", "*.wav" } });
 
+#if GEODE_COMP_GD_VERSION >= 22090
         geode::async::spawn(
             file::pick(file::PickMode::OpenFile, options),
             [editor = m_editor, songID](auto result) {
                 if (result.isOk()) {
-                    if (auto optPath = result.unwrap(); optPath.has_value()) {
+                    if (auto optPath = std::move(result).unwrap(); optPath.has_value()) {
+                        std::filesystem::path fsPath(optPath->native());
+                        auto u8 = fsPath.u8string();
+                        std::string pathStr(reinterpret_cast<const char*>(u8.data()), u8.size());
+                        if (SongSyncEngine::setCustomSongForLevel(editor, songID, pathStr)) {
+                            Notification::create(
+                                fmt::format("Loaded NONG audio into Song ID {}!", songID),
+                                NotificationIcon::Success
+                            )->show();
+                        }
+                    }
+                }
+            }
+        );
+#else
+        geode::async::spawn(
+            file::pick(file::PickMode::OpenFile, options),
+            [editor = m_editor, songID](auto result) {
+                if (result.isOk()) {
+                    if (auto optPath = std::move(result).unwrap(); optPath.has_value()) {
                         auto pathStr = geode::utils::string::pathToString(*optPath);
                         if (SongSyncEngine::setCustomSongForLevel(editor, songID, pathStr)) {
                             Notification::create(
@@ -221,6 +242,7 @@ namespace maestro {
                 }
             }
         );
+#endif
     }
 
     void MaestroPopup::onCloseBtn(CCObject*) {
