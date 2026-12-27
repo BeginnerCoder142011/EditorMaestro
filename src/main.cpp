@@ -1,6 +1,5 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
-#include <Geode/modify/EditorPauseLayer.hpp>
 #include "SafeGuard.hpp"
 #include "TutorialOverlay.hpp"
 #include "MaestroPopup.hpp"
@@ -13,7 +12,6 @@ class $modify(MaestroEditorUI, EditorUI) {
         if (!EditorUI::init(editorLayer)) return false;
 
         maestro::runSafely("MaestroEditorUI::init", [&]() {
-            // Log optional cross-mod integrations (Jukebox NONG, BetterEdit, Editor Tab API)
             if (Loader::get()->isModLoaded("fleym.nongd")) {
                 log::info("[EditorMaestro] Jukebox NONG mod detected—custom MP3 bridge active.");
             }
@@ -21,7 +19,6 @@ class $modify(MaestroEditorUI, EditorUI) {
                 log::info("[EditorMaestro] BetterEdit detected—aligning toolbar cleanly.");
             }
 
-            // Add Editor Maestro button cleanly into the editor UI
             auto* spr = ButtonSprite::create("Maestro", "goldFont.fnt", "GJ_button_01.png", 0.65f);
             auto* btn = CCMenuItemSpriteExtra::create(
                 spr,
@@ -40,8 +37,7 @@ class $modify(MaestroEditorUI, EditorUI) {
                 this->addChild(fallbackMenu, 25);
             }
 
-            // Launch one-time animated tutorial on first entry
-            TutorialOverlay::showIfFirstTime(this);
+            maestro::TutorialOverlay::showIfFirstTime(this);
         });
 
         return true;
@@ -53,9 +49,9 @@ class $modify(MaestroEditorUI, EditorUI) {
         }
     }
 
-    // Controller & Bluetooth Gamepad Support (XInput / DualSense / Android & iOS HID controllers)
-    void keyDown(enumKeyCodes key) {
-        EditorUI::keyDown(key);
+    // Controller & Bluetooth Gamepad Support
+    void keyDown(enumKeyCodes key, double timestamp) {
+        EditorUI::keyDown(key, timestamp);
 
         maestro::runSafely("MaestroEditorUI::keyDown", [&]() {
             float step = 30.0f * Mod::get()->getSettingValue<float>("controller-cursor-speed");
@@ -77,7 +73,6 @@ class $modify(MaestroEditorUI, EditorUI) {
                     this->moveObjectCall(EditCommand::Right);
                     break;
                 case enumKeyCodes::CONTROLLER_RB:
-                    // Quick Beat-Sync nudge right
                     if (m_selectedObject) {
                         m_selectedObject->setPosition({
                             m_selectedObject->getPositionX() + step,
@@ -91,7 +86,7 @@ class $modify(MaestroEditorUI, EditorUI) {
         });
     }
 
-    // Pre-Playtest Crash & Trigger Guard: catches blunders before playtest begins
+    // Pre-Playtest Crash & Trigger Guard
     void onPlaytest(CCObject* sender) {
         if (Mod::get()->getSettingValue<bool>("auto-precheck-errors")) {
             auto report = maestro::LevelAnalyzer::analyze(m_editorLayer);
